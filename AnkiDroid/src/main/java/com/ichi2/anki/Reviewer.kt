@@ -26,6 +26,7 @@ import android.view.MotionEvent
 import android.view.SubMenu
 import android.view.View
 import android.webkit.WebView
+import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.RelativeLayout
@@ -73,6 +74,25 @@ import com.ichi2.anki.libanki.sched.Counts
 import com.ichi2.anki.libanki.sched.CurrentQueueState
 import com.ichi2.anki.libanki.undoAvailable
 import com.ichi2.anki.libanki.undoLabel
+import com.ichi2.anki.llm.AiUsageTracker
+import com.ichi2.anki.llm.aiNotetypes
+import com.ichi2.anki.llm.buildAiHintSystemPrompt
+import com.ichi2.anki.llm.buildAiMoreInfoSystemPrompt
+import com.ichi2.anki.llm.data.AiSecrets
+import com.ichi2.anki.llm.data.ExerciseConfig
+import com.ichi2.anki.llm.data.HINT_PSEUDO_EXERCISE_ID
+import com.ichi2.anki.llm.data.MORE_INFO_PSEUDO_EXERCISE_ID
+import com.ichi2.anki.llm.data.activeLlmConfig
+import com.ichi2.anki.llm.data.aiExercises
+import com.ichi2.anki.llm.data.defaultAiExerciseFor
+import com.ichi2.anki.llm.data.recordAiReview
+import com.ichi2.anki.llm.markdownToHtml
+import com.ichi2.anki.llm.provider.LlmMessage
+import com.ichi2.anki.llm.provider.LlmProvider
+import com.ichi2.anki.llm.provider.LlmProviderFactory
+import com.ichi2.anki.llm.provider.TokenUsage
+import com.ichi2.anki.llm.ui.AiChatActivity
+import com.ichi2.anki.llm.ui.ExerciseEditorActivity
 import com.ichi2.anki.multimedia.audio.AudioRecordingController
 import com.ichi2.anki.multimedia.audio.AudioRecordingController.Companion.generateTempAudioFile
 import com.ichi2.anki.multimedia.audio.AudioRecordingController.Companion.isAudioRecordingSaved
@@ -124,14 +144,18 @@ import com.ichi2.utils.ViewGroupUtils.setRenderWorkaround
 import com.ichi2.utils.cancelable
 import com.ichi2.utils.iconAlpha
 import com.ichi2.utils.increaseHorizontalPaddingOfOverflowMenuIcons
+import com.ichi2.utils.listItems
 import com.ichi2.utils.message
 import com.ichi2.utils.negativeButton
 import com.ichi2.utils.positiveButton
 import com.ichi2.utils.show
 import com.ichi2.utils.tintOverflowMenuIcons
 import com.ichi2.utils.title
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.OkHttpClient
+import org.json.JSONObject
 import timber.log.Timber
 import kotlin.coroutines.resume
 import com.ichi2.anki.common.android.R as CommonR
@@ -151,6 +175,32 @@ open class Reviewer :
     private var toggleStylus = false
     private var isEraserMode = false
     private var previousCardId: CardId? = null
+    private var aiHintJob: Job? = null
+    private lateinit var aiHintButton: View
+
+    /**
+     * The current card's hint text, if the user has requested one -- kept across the
+     * question-to-answer WebView reload (unlike a stored hint tied to a UI panel, the WebView is
+     * fully reloaded on every side change, so [onPageFinished] re-injects this via JS each time).
+     * Reset to null whenever a new card's question is displayed.
+     */
+    private var currentAiHintText: String? = null
+
+    // "More info" chat state -- mirrors AiChatViewModel's conversation loop (same LlmMessage
+    // history shape, same provider call), but rendered inline in the WebView instead of a
+    // separate screen. moreInfoHistory doubles as both the transcript shown to the user and the
+    // history sent back to the LLM on each turn. All reset on a new card's question.
+    private var moreInfoJob: Job? = null
+    private var moreInfoProvider: LlmProvider? = null
+    private var moreInfoSystemPrompt: String? = null
+    private val moreInfoHistory = mutableListOf<LlmMessage>()
+    private var moreInfoActive = false
+    private var moreInfoWaiting = false
+    private var moreInfoNoteId: Long? = null
+    private var moreInfoUsageTracker: AiUsageTracker? = null
+    private lateinit var moreInfoButton: View
+    private lateinit var moreInfoInputRow: View
+    private lateinit var moreInfoInput: EditText
 
     // A flag that determines if the SchedulingStates in CurrentQueueState are
     // safe to persist in the database when answering a card. This is used to
@@ -233,6 +283,12 @@ open class Reviewer :
         textBarReview = findViewById(R.id.review_number)
         toolbar = findViewById(R.id.toolbar)
         micToolBarLayer = findViewById(R.id.mic_tool_bar_layer)
+        findViewById<View>(R.id.ask_ai_button).setOnClickListener { askAiChooseExercise() }
+        aiHintButton = findViewById<View>(R.id.ai_hint_button).apply { setOnClickListener { showAiHint() } }
+        moreInfoButton = findViewById<View>(R.id.ai_more_info_button).apply { setOnClickListener { startMoreInfo() } }
+        moreInfoInputRow = findViewById(R.id.ai_more_info_input_row)
+        moreInfoInput = findViewById(R.id.ai_more_info_input)
+        findViewById<View>(R.id.ai_more_info_send_button).setOnClickListener { sendMoreInfoMessage() }
         processor = BindingMap(sharedPrefs(), ViewerCommand.entries, this)
         if (sharedPrefs().getString("answerButtonPosition", "bottom") == "bottom" && !navBarNeedsScrim) {
             setNavigationBarColor(R.attr.showAnswerColor)
@@ -528,6 +584,10 @@ open class Reviewer :
                 Timber.i("Reviewer:: Add note button pressed")
                 addNote()
             }
+            R.id.action_ask_ai -> {
+                Timber.i("Reviewer:: Ask AI button pressed")
+                askAi()
+            }
             R.id.action_card_info -> {
                 Timber.i("Card Viewer:: Card Info")
                 openCardInfo()
@@ -792,6 +852,375 @@ open class Reviewer :
         Timber.i("launching 'add note'")
         val intent = NoteEditorLauncher.AddNoteFromReviewer(inverseAnimation).toIntent(this)
         addNoteLauncher.launch(intent)
+    }
+
+    /**
+     * Resolves the current card's note type's default AI exercise (set from
+     * [com.ichi2.anki.llm.ui.ExercisesActivity]) and opens a chat scoped to this note.
+     *
+     * - If a default is set, uses it directly.
+     * - If not, but one or more non-chat-only exercises exist for this note type, lets the user
+     *   pick one for this session (chat-only exercises are never offered here -- they aren't
+     *   tied to a card, and are started from the Exercises screen instead).
+     * - If there are no candidates at all, offers to set one up instead.
+     */
+    private fun askAi() {
+        val card = currentCard
+        if (card == null) {
+            showSnackbar(getString(R.string.multimedia_editor_something_wrong), Snackbar.LENGTH_SHORT)
+            return
+        }
+        launchCatchingTask {
+            val lookup =
+                withCol {
+                    val note = card.note(this)
+                    val notetypeId = note.notetype.id
+                    AskAiLookup(
+                        default = defaultAiExerciseFor(notetypeId),
+                        candidates = aiExercises().filter { it.notetypeId == notetypeId && !it.cardUnrelated },
+                        noteId = note.id,
+                        notetypeId = notetypeId,
+                    )
+                }
+            when {
+                lookup.default != null -> startActivity(AiChatActivity.forNote(this@Reviewer, lookup.default.id, lookup.noteId))
+                lookup.candidates.isNotEmpty() -> showAiExercisePicker(lookup.candidates, lookup.noteId)
+                else ->
+                    showSnackbar(getString(R.string.ai_reviewer_no_exercise_for_notetype)) {
+                        setAction(getString(R.string.ai_reviewer_set_up)) {
+                            startActivity(ExerciseEditorActivity.newExerciseForNotetypeIntent(this@Reviewer, lookup.notetypeId))
+                        }
+                    }
+            }
+        }
+    }
+
+    private fun showAiExercisePicker(
+        candidates: List<ExerciseConfig>,
+        noteId: Long,
+    ) {
+        AlertDialog.Builder(this).show {
+            title(R.string.ai_reviewer_choose_exercise_title)
+            listItems(candidates.map { it.exerciseName }) { _, index ->
+                startActivity(AiChatActivity.forNote(this@Reviewer, candidates[index].id, noteId))
+            }
+        }
+    }
+
+    /**
+     * One-shot "explain this card without giving away the answer" hint, injected directly into
+     * the card's WebView via JS -- right after the question content and before
+     * `<hr id=answer>` (the standard Anki template's question/answer boundary), so it reads as
+     * part of the card itself rather than a separate panel. Sends the note's full content (every
+     * field, HTML/media stripped -- see [buildAiHintSystemPrompt]) for a single LLM turn; unlike
+     * [askAi] this isn't a chat session and isn't tied to an exercise. The button disappears the
+     * moment it's tapped (restored only if the request fails) so it can't be used twice per card.
+     */
+    private fun showAiHint() {
+        val card = currentCard
+        if (card == null) {
+            showSnackbar(getString(R.string.multimedia_editor_something_wrong), Snackbar.LENGTH_SHORT)
+            return
+        }
+        aiHintJob?.cancel()
+        val secrets = AiSecrets(this)
+        aiHintJob =
+            launchCatchingTask {
+                val llmConfig = withCol { activeLlmConfig(secrets) }
+                if (llmConfig == null) {
+                    showSnackbar(getString(R.string.ai_chat_not_configured))
+                    return@launchCatchingTask
+                }
+                aiHintButton.visibility = View.GONE
+                currentAiHintText = getString(R.string.ai_hint_loading)
+                webView?.let { renderAiHintInWebView(it) }
+                try {
+                    val (systemPrompt, noteId) =
+                        withCol {
+                            val id = card.note(this).id
+                            buildAiHintSystemPrompt(id) to id
+                        }
+                    val provider = LlmProviderFactory(OkHttpClient()).create(llmConfig)
+                    val reply = provider.complete(systemPrompt, history = emptyList(), newUserMessage = "Give me a hint.")
+                    currentAiHintText = reply.text
+                    val tracker = AiUsageTracker(HINT_PSEUDO_EXERCISE_ID, noteId, llmConfig.pricing)
+                    withCol { recordAiReview(tracker.record(reply.usage, cardStatus = "ok")) }
+                } catch (e: Exception) {
+                    currentAiHintText = null
+                    aiHintButton.visibility = View.VISIBLE
+                    throw e
+                } finally {
+                    webView?.let { renderAiHintInWebView(it) }
+                }
+            }
+    }
+
+    /**
+     * (Re-)injects [currentAiHintText] into the currently loaded card page, or removes any
+     * previously-injected hint if it's null. Must be called again after every WebView reload
+     * (i.e. from [onPageFinished]) since flipping from question to answer fully reloads the page.
+     * Rendered as HTML (via [markdownToHtml], not raw text) so bold/italic/lists in the reply
+     * actually render instead of showing the literal markdown syntax, and left-aligned explicitly
+     * since the card's own CSS commonly centers text.
+     */
+    private fun renderAiHintInWebView(view: WebView) {
+        val hint = currentAiHintText
+        val js =
+            if (hint == null) {
+                "(function(){var b=document.getElementById('ai-hint-box');if(b)b.remove();})();"
+            } else {
+                """
+                (function() {
+                    var existing = document.getElementById('ai-hint-box');
+                    if (existing) existing.remove();
+                    var box = document.createElement('div');
+                    box.id = 'ai-hint-box';
+                    box.style.cssText = 'margin:12px 0;padding:10px 12px;border-radius:8px;background:rgba(127,127,127,0.15);font-size:0.85em;text-align:left;';
+                    box.innerHTML = ${JSONObject.quote(markdownToHtml(hint))};
+                    var hr = document.getElementById('answer');
+                    var qa = document.getElementById('qa');
+                    if (hr && hr.parentNode) { hr.parentNode.insertBefore(box, hr); }
+                    else if (qa) { qa.appendChild(box); }
+                })();
+                """.trimIndent()
+            }
+        view.evaluateJavascript(js, null)
+    }
+
+    private fun resetAiHint() {
+        aiHintJob?.cancel()
+        currentAiHintText = null
+        aiHintButton.visibility = View.VISIBLE
+    }
+
+    /**
+     * Starts the "More info" chat for the current (answer-revealed) card -- seeds the system
+     * prompt with the question, the hint (if one was given via [showAiHint]), and the revealed
+     * answer (see [buildAiMoreInfoSystemPrompt]), then sends a synthetic opening turn to get the
+     * conversation going. From there it's a regular multi-turn chat, the same mechanics as
+     * [AiChatActivity]'s, just rendered inline in the WebView instead of a separate screen. The
+     * button disappears the moment it's tapped (restored only if the request fails) so it can't
+     * be used twice per card.
+     */
+    private fun startMoreInfo() {
+        val card = currentCard
+        if (card == null) {
+            showSnackbar(getString(R.string.multimedia_editor_something_wrong), Snackbar.LENGTH_SHORT)
+            return
+        }
+        val secrets = AiSecrets(this)
+        moreInfoJob =
+            launchCatchingTask {
+                val llmConfig = withCol { activeLlmConfig(secrets) }
+                if (llmConfig == null) {
+                    showSnackbar(getString(R.string.ai_chat_not_configured))
+                    return@launchCatchingTask
+                }
+                moreInfoButton.visibility = View.GONE
+                moreInfoActive = true
+                moreInfoInputRow.visibility = View.VISIBLE
+                moreInfoWaiting = true
+                webView?.let { renderMoreInfoInWebView(it) }
+                try {
+                    val (systemPrompt, noteId) =
+                        withCol {
+                            val id = card.note(this).id
+                            buildAiMoreInfoSystemPrompt(card, currentAiHintText) to id
+                        }
+                    moreInfoSystemPrompt = systemPrompt
+                    moreInfoNoteId = noteId
+                    moreInfoUsageTracker = AiUsageTracker(MORE_INFO_PSEUDO_EXERCISE_ID, noteId, llmConfig.pricing)
+                    val provider = LlmProviderFactory(OkHttpClient()).create(llmConfig)
+                    moreInfoProvider = provider
+                    val opening = "Tell me more about this card."
+                    val reply = provider.complete(systemPrompt, history = emptyList(), newUserMessage = opening)
+                    moreInfoHistory.add(LlmMessage("user", opening))
+                    moreInfoHistory.add(LlmMessage("assistant", reply.text))
+                    recordMoreInfoUsage(reply.usage)
+                } catch (e: Exception) {
+                    resetMoreInfo()
+                    throw e
+                } finally {
+                    moreInfoWaiting = false
+                    webView?.let { renderMoreInfoInWebView(it) }
+                }
+            }
+    }
+
+    private fun sendMoreInfoMessage() {
+        val text =
+            moreInfoInput.text
+                ?.toString()
+                ?.trim()
+                .orEmpty()
+        val provider = moreInfoProvider
+        val systemPrompt = moreInfoSystemPrompt
+        if (text.isEmpty() || moreInfoWaiting || provider == null || systemPrompt == null) return
+
+        moreInfoInput.text?.clear()
+        moreInfoHistory.add(LlmMessage("user", text))
+        moreInfoWaiting = true
+        webView?.let { renderMoreInfoInWebView(it) }
+        moreInfoJob =
+            launchCatchingTask {
+                try {
+                    val reply = provider.complete(systemPrompt, moreInfoHistory, newUserMessage = null)
+                    moreInfoHistory.add(LlmMessage("assistant", reply.text))
+                    recordMoreInfoUsage(reply.usage)
+                } finally {
+                    moreInfoWaiting = false
+                    webView?.let { renderMoreInfoInWebView(it) }
+                }
+            }
+    }
+
+    /**
+     * Persists running token totals for the "More info" session, upserted (via [recordAiReview]'s
+     * own upsert-by-key semantics) under [MORE_INFO_PSEUDO_EXERCISE_ID] so repeated per-turn
+     * calls update one entry instead of piling up -- called after *every* successful reply, same
+     * rule as the exercise chats, so usage/cost is never lost if the user backs out mid-session.
+     */
+    private suspend fun recordMoreInfoUsage(usage: TokenUsage) {
+        val tracker = moreInfoUsageTracker ?: return
+        withCol { recordAiReview(tracker.record(usage)) }
+    }
+
+    /**
+     * (Re-)renders the "More info" panel into the currently loaded page, appended after the
+     * revealed answer (and after the hint box, if any). Must be called again after every WebView
+     * reload, same as [renderAiHintInWebView] -- removes the panel entirely once the session is
+     * reset.
+     *
+     * [moreInfoHistory]\[0\] is the synthetic "Tell me more..." trigger sent to the LLM purely to
+     * get a first reply out of it (some providers reject an empty opening turn) -- it was never
+     * something the user said, so it's never rendered. Index 1, the model's reply to it, is the
+     * actual "more info" content and renders full-width like the Hint box rather than as a chat
+     * bubble. Everything from index 2 onward is a real back-and-forth turn and renders as a bubble.
+     */
+    private fun renderMoreInfoInWebView(view: WebView) {
+        if (!moreInfoActive) {
+            view.evaluateJavascript(
+                "(function(){var b=document.getElementById('ai-more-info-box');if(b)b.remove();})();",
+                null,
+            )
+            return
+        }
+        val openingReply = moreInfoHistory.getOrNull(1)
+        val chatTurns = moreInfoHistory.drop(2)
+
+        val openingJs =
+            when {
+                openingReply != null -> "b.appendChild(makeFullWidth(${JSONObject.quote(markdownToHtml(openingReply.content))}));"
+                moreInfoWaiting -> {
+                    val loadingHtml = markdownToHtml(getString(R.string.ai_more_info_loading))
+                    "b.appendChild(makeFullWidth(${JSONObject.quote(loadingHtml)}));"
+                }
+                else -> ""
+            }
+        val bubblesJs =
+            buildString {
+                for (message in chatTurns) {
+                    val isUser = message.role == "user"
+                    append(
+                        "b.appendChild(makeBubble(${JSONObject.quote(markdownToHtml(message.content))}, $isUser));",
+                    )
+                }
+                if (moreInfoWaiting && openingReply != null) {
+                    val loadingHtml = markdownToHtml(getString(R.string.ai_more_info_loading))
+                    append("b.appendChild(makeBubble(${JSONObject.quote(loadingHtml)}, false));")
+                }
+            }
+        val js =
+            """
+            (function() {
+                var existing = document.getElementById('ai-more-info-box');
+                if (existing) existing.remove();
+                var b = document.createElement('div');
+                b.id = 'ai-more-info-box';
+                b.style.cssText = 'margin:12px 0;display:flex;flex-direction:column;gap:6px;';
+                function makeFullWidth(html) {
+                    var box = document.createElement('div');
+                    box.style.cssText = 'padding:10px 12px;border-radius:8px;background:rgba(127,127,127,0.15);font-size:0.85em;text-align:left;';
+                    box.innerHTML = html;
+                    return box;
+                }
+                function makeBubble(html, isUser) {
+                    var bubble = document.createElement('div');
+                    var align = isUser ? 'flex-end' : 'flex-start';
+                    var bg = isUser ? 'rgba(70,130,220,0.18)' : 'rgba(127,127,127,0.15)';
+                    bubble.style.cssText = 'align-self:' + align + ';max-width:85%;padding:8px 10px;border-radius:8px;background:' + bg + ';font-size:0.85em;text-align:left;';
+                    bubble.innerHTML = html;
+                    return bubble;
+                }
+                $openingJs
+                $bubblesJs
+                var qa = document.getElementById('qa');
+                if (qa) qa.appendChild(b);
+                // Keep the latest message in view -- new bubbles append at the bottom of the
+                // card content, which the page doesn't scroll to on its own.
+                b.scrollIntoView({ behavior: 'smooth', block: 'end' });
+            })();
+            """.trimIndent()
+        view.evaluateJavascript(js, null)
+    }
+
+    private fun resetMoreInfo() {
+        moreInfoJob?.cancel()
+        moreInfoActive = false
+        moreInfoWaiting = false
+        moreInfoProvider = null
+        moreInfoSystemPrompt = null
+        moreInfoNoteId = null
+        moreInfoUsageTracker = null
+        moreInfoHistory.clear()
+        moreInfoInputRow.visibility = View.GONE
+        moreInfoInput.text?.clear()
+        // Restores the button after a failed startMoreInfo() so the user can retry; the new-card
+        // path (displayCardQuestion) immediately overrides this back to GONE regardless.
+        moreInfoButton.visibility = View.VISIBLE
+    }
+
+    private data class AskAiLookup(
+        val default: ExerciseConfig?,
+        val candidates: List<ExerciseConfig>,
+        val noteId: Long,
+        val notetypeId: Long,
+    )
+
+    /**
+     * The "ask AI, choosing which exercise" shortcut button shown above Show Answer -- unlike
+     * [askAi], this always lets the user pick from every non-chat-only exercise across every note
+     * type (not just ones matching the current card's note type), then opens a chat for the
+     * current note using whichever one they pick.
+     */
+    private fun askAiChooseExercise() {
+        val card = currentCard
+        if (card == null) {
+            showSnackbar(getString(R.string.multimedia_editor_something_wrong), Snackbar.LENGTH_SHORT)
+            return
+        }
+        launchCatchingTask {
+            val (items, noteId) =
+                withCol {
+                    val notetypeNames = aiNotetypes().associate { it.id to it.name }
+                    val items =
+                        aiExercises()
+                            .filterNot { it.cardUnrelated }
+                            .map { it to (notetypeNames[it.notetypeId] ?: it.notetypeId.toString()) }
+                            .sortedWith(compareBy({ it.second }, { it.first.exerciseName }))
+                    items to card.note(this).id
+                }
+            if (items.isEmpty()) {
+                showSnackbar(getString(R.string.ai_exercises_empty))
+                return@launchCatchingTask
+            }
+            AlertDialog.Builder(this@Reviewer).show {
+                title(R.string.ai_reviewer_choose_exercise_title)
+                listItems(items.map { (exercise, notetypeName) -> "${exercise.exerciseName} ($notetypeName)" }) { _, index ->
+                    startActivity(AiChatActivity.forNote(this@Reviewer, items[index].first.id, noteId))
+                }
+            }
+        }
     }
 
     @NeedsTest("Starting animation from swipe is inverse to the finishing one")
@@ -1207,6 +1636,12 @@ open class Reviewer :
         if (!displayAnswer) {
             runStateMutationHook()
         }
+        if (currentAiHintText != null) {
+            renderAiHintInWebView(view)
+        }
+        if (moreInfoActive) {
+            renderMoreInfoInWebView(view)
+        }
     }
 
     override suspend fun updateCurrentCard() {
@@ -1287,6 +1722,9 @@ open class Reviewer :
         answerTimer.setupForCard(getColUnsafe, currentCard!!)
         delayedHide(100)
         super.displayCardQuestion()
+        resetAiHint()
+        resetMoreInfo()
+        moreInfoButton.visibility = View.GONE
     }
 
     @VisibleForTesting
@@ -1304,6 +1742,15 @@ open class Reviewer :
             answerTimer.pause()
         }
         super.displayCardAnswer()
+        // Hint exists to help recall the answer -- pointless once the answer is already visible.
+        aiHintButton.visibility = View.GONE
+        // "More info" only makes sense once the answer is visible -- it needs the revealed
+        // answer as chat context, which doesn't exist yet on the question side. Skipped if a
+        // session is already running for this card (button was hidden on tap) so a re-entrant
+        // call here (see the retry above) can't bring back a button that's meant to be gone.
+        if (!moreInfoActive) {
+            moreInfoButton.visibility = View.VISIBLE
+        }
     }
 
     private fun runStateMutationHook() {

@@ -38,6 +38,7 @@ include(
     ":compat",
     ":libanki",
     ":lint-rules",
+    ":llm",
     ":vbpd",
     ":widgets",
 )

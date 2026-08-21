@@ -112,6 +112,11 @@
         android:icon="@drawable/ic_add"
         ankidroid:showAsAction="never"/>
     <item
+        android:id="@+id/action_ask_ai"
+        android:icon="@drawable/ic_dialog_info"
+        android:title="@string/action_ask_ai"
+        ankidroid:showAsAction="never"/>
+    <item
         android:id="@+id/action_card_info"
         android:icon="@drawable/ic_dialog_info"
         tools:title="Card info"

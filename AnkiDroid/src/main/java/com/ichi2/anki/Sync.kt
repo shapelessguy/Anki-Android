@@ -16,6 +16,7 @@
 
 package com.ichi2.anki
 
+import android.content.Context
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AlertDialog
 import anki.collection.Progress
@@ -31,8 +32,10 @@ import com.ichi2.anki.observability.ChangeManager.notifySubscribersAllValuesChan
 import com.ichi2.anki.settings.Prefs
 import com.ichi2.anki.settings.enums.ShouldFetchMedia
 import com.ichi2.anki.snackbar.showSnackbar
+import com.ichi2.anki.sync.MeteredSyncPolicy
 import com.ichi2.anki.ui.internationalization.sentenceCase
 import com.ichi2.anki.worker.SyncMediaWorker
+import com.ichi2.anki.worker.SyncWorker
 import com.ichi2.preferences.VersatileTextWithASwitchPreference
 import com.ichi2.utils.NetworkUtils
 import com.ichi2.utils.dismissSafely
@@ -305,6 +308,60 @@ fun shouldFetchMedia(): Boolean {
     return shouldFetchMedia == ShouldFetchMedia.ALWAYS ||
         (shouldFetchMedia == ShouldFetchMedia.ONLY_UNMETERED && !NetworkUtils.isActiveNetworkMetered())
 }
+
+/**
+ * Syncs the collection immediately and quietly (no dialogs/progress UI) whenever there's
+ * something to push *or* pull -- deliberately calling [Collection.syncCollection] directly on
+ * every call rather than gating on [Collection.syncStatus] first: that status check only reports
+ * on local changes, so a poll gated on it would silently miss picking up changes made on another
+ * device (nothing local to push, but something to pull). [Collection.syncCollection] itself opens
+ * with the same lightweight handshake [Collection.syncStatus] does, so calling it unconditionally
+ * isn't a heavier operation when there's genuinely nothing to sync in either direction -- it just
+ * also catches the pull-only case correctly.
+ *
+ * Also deliberately bypasses [SyncWorker] here rather than enqueuing it: `SyncWorker`'s
+ * `OneTimeWorkRequest` is enqueued with `OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST`, so
+ * once expedited quota runs out WorkManager can defer it by minutes under Doze/battery-
+ * optimization -- fine for the app-close and app-open call sites, which don't care exactly when
+ * the sync lands, but it silently defeats a 30s poll that does.
+ *
+ * Only handles the [SyncCollectionResponse.ChangesRequired.NO_CHANGES] (i.e. no-conflict) case --
+ * a real `FULL_SYNC`/`FULL_DOWNLOAD`/`FULL_UPLOAD` result needs the user to pick a resolution and
+ * is left for their next manual sync, same as [DeckPicker.automaticSync]'s existing background
+ * path.
+ *
+ * Shares [DeckPicker.automaticSync]'s gating (auto-sync preference, login state, network/metered-
+ * connection checks) but is [Context]-generic rather than tied to an Activity, so it can be
+ * driven by a process-lifetime poll (see `AnkiDroidApp.onCreate`) that keeps running regardless
+ * of which screen is in the foreground -- including while a flashcard viewer is showing a card.
+ * Notifies with the full [notifySubscribersAllValuesChanged] signal, tagged with [AutoSyncHandler]
+ * so every screen (deck list due counts, browser, widgets) refreshes exactly as it would for any
+ * other sync; only [AbstractFlashcardViewer.opExecuted] special-cases that handler to avoid
+ * forcing a disruptive mid-review redraw -- see its doc for why that's safe.
+ */
+suspend fun Context.autoSyncCollectionIfChanged() {
+    if (!Prefs.isAutoSyncEnabled) return
+    if (MeteredSyncPolicy.shouldBlock()) return
+    if (!NetworkUtils.isOnline) return
+    if (!isLoggedIn()) return
+    val auth = syncAuth() ?: return
+
+    val output = withCol { syncCollection(auth, syncMedia = false) }
+    if (output.required != SyncCollectionResponse.ChangesRequired.NO_CHANGES) {
+        Timber.i("autoSyncCollectionIfChanged: sync requires user-driven conflict resolution (${output.required}), skipping")
+        return
+    }
+    withCol { _loadScheduler() }
+    setLastSyncTimeToNow()
+    notifySubscribersAllValuesChanged(AutoSyncHandler)
+    if (shouldFetchMedia()) SyncMediaWorker.start(this, auth)
+}
+
+/**
+ * Tags the [ChangeManager.notifySubscribers] handler for [autoSyncCollectionIfChanged]'s
+ * notification, so [AbstractFlashcardViewer.opExecuted] can recognize and skip applying it.
+ */
+object AutoSyncHandler
 
 suspend fun monitorMediaSync(deckPicker: DeckPicker) {
     val backend = CollectionManager.getBackend()

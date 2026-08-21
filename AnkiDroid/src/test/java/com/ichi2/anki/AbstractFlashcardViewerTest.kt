@@ -26,6 +26,7 @@ import com.ichi2.anki.libanki.testutils.ext.addNote
 import com.ichi2.anki.libanki.testutils.ext.createBasicTypingNoteType
 import com.ichi2.anki.libanki.testutils.ext.newNote
 import com.ichi2.anki.noteeditor.openNoteEditorWithArgs
+import com.ichi2.anki.observability.ChangeManager
 import com.ichi2.anki.observability.undoableOp
 import com.ichi2.anki.reviewer.AutomaticAnswer
 import com.ichi2.anki.reviewer.AutomaticAnswerAction
@@ -249,6 +250,25 @@ class AbstractFlashcardViewerTest : RobolectricTest() {
     @Test
     fun defaultLanguageIsNull() {
         assertThat(viewer.hintLocale, nullValue())
+    }
+
+    @Test
+    fun backgroundSyncChangesDoNotScheduleAStudyScreenRedraw() {
+        // Regression: the 30s auto-sync poll (Sync.kt#autoSyncCollectionIfChanged) runs on every
+        // tick regardless of what's on screen, including while the answer is revealed or an AI
+        // hint/chat panel is open. It's tagged with AutoSyncHandler so the study screen doesn't
+        // redraw for it -- that would revert to the question side and drop that state -- while
+        // every other screen (deck list due counts, browser, widgets) still reacts to the same,
+        // full OpChanges normally, since only this handler check suppresses it here.
+        val viewer: NonAbstractFlashcardViewer = getViewer(true)
+        viewer.displayCardAnswer()
+        assertThat(viewer.isDisplayingAnswer, equalTo(true))
+
+        viewer.opExecuted(ChangeManager.ALL, handler = AutoSyncHandler)
+
+        assertThat("a background sync must not schedule a study-screen redraw", viewer.refreshRequired, nullValue())
+        // Direct, precise backend changes (e.g. editing the current note) are unaffected by this
+        // and still redraw immediately even mid-answer -- see testEditingCardChangesTypedAnswerOnDisplayAnswer.
     }
 
     @Test

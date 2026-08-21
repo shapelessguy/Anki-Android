@@ -70,10 +70,14 @@ import com.ichi2.widget.WidgetNotificationScheduler
 import com.ichi2.widget.cardanalysis.CardAnalysisWidget
 import com.ichi2.widget.deckpicker.DeckPickerWidget
 import com.ichi2.widget.restoreRecurringAlarms
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import timber.log.Timber
 import timber.log.Timber.DebugTree
 import java.util.Locale
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Application class.
@@ -194,6 +198,26 @@ open class AnkiDroidApp :
         setupLifecycleLogging()
         activityAgnosticDialogs = ActivityAgnosticDialogs.register(this)
         setupTextToSpeech()
+        startAutoSyncPolling()
+    }
+
+    /**
+     * Polls every [AUTO_SYNC_POLL_INTERVAL] for local collection changes and syncs them
+     * automatically in the background (see [autoSyncCollectionIfChanged]) via [applicationScope],
+     * so it runs for the lifetime of the app process rather than being tied to whichever screen
+     * is in the foreground -- including during a Reviewer session, unlike
+     * [DeckPicker.automaticSync], which only fires at specific DeckPicker lifecycle events. Runs
+     * unconditionally on every tick regardless of screen -- see [autoSyncCollectionIfChanged]'s
+     * doc for why that's safe even mid-review.
+     */
+    private fun startAutoSyncPolling() {
+        applicationScope.launch(Dispatchers.Default) {
+            while (true) {
+                delay(AUTO_SYNC_POLL_INTERVAL)
+                runCatching { applicationContext.autoSyncCollectionIfChanged() }
+                    .onFailure { Timber.w(it, "autoSyncPoll: failed") }
+            }
+        }
     }
 
     /**
@@ -509,6 +533,9 @@ open class AnkiDroidApp :
 
         // Tag for logging messages.
         const val TAG = "AnkiDroid"
+
+        /** How often [startAutoSyncPolling] checks for local changes to sync, for the lifetime of the app process. */
+        private val AUTO_SYNC_POLL_INTERVAL: Duration = 10.seconds
 
         /** Singleton instance of this class.
          * Note: this may not be initialized if AnkiDroid is run via BackupManager

@@ -1,0 +1,93 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<!--
+  ~ SPDX-License-Identifier: GPL-3.0-or-later
+  -->
+
+<resources>
+
+    <!-- AI exercises (com.ichi2.anki.llm) -->
+    <string name="ai_exercises_title">AI Exercises</string>
+    <string name="ai_exercises_empty">No exercises yet. Tap + to create one.</string>
+    <string name="ai_exercise_new">New exercise</string>
+    <string name="ai_exercise_default_badge">Default</string>
+    <string name="ai_exercise_set_default">Set as default for this note type</string>
+    <string name="ai_exercise_start_chat">Start</string>
+    <string name="ai_exercise_delete">Delete exercise</string>
+    <string name="ai_exercise_save">Save exercise</string>
+    <string name="ai_exercise_name">Exercise name</string>
+    <string name="ai_exercise_notetype">Note type</string>
+    <string name="ai_exercise_system_prompt">System prompt</string>
+    <string name="ai_exercise_system_prompt_hint">Use {{field}} to insert note fields…</string>
+    <string name="ai_exercise_available_fields">Available fields (tap to insert)</string>
+    <string name="ai_exercise_vocabulary_fields">Reference vocabulary fields</string>
+    <string name="ai_exercise_vocabulary_budget">Vocabulary word budget</string>
+    <string name="ai_exercise_vocabulary_budget_hint">Max words drawn from the reference vocabulary per prompt</string>
+    <string name="ai_exercise_vocabulary_order">Word selection</string>
+    <string name="ai_exercise_vocabulary_order_random">Random</string>
+    <string name="ai_exercise_vocabulary_order_temporal">Most mature first</string>
+    <string name="ai_exercise_vocabulary_order_recent">Recently reviewed</string>
+    <string name="ai_exercise_vocabulary_preview">Reference vocabulary preview (%1$d)</string>
+    <string name="ai_exercise_vocabulary_preview_empty">No reviewed notes with these fields yet.</string>
+    <string name="ai_exercise_chat_only_mode">Chat-only mode (not linked to a specific card)</string>
+    <string name="ai_exercise_ai_starts_first">AI starts the exercise (uncheck to type the first message yourself)</string>
+    <string name="ai_exercise_translation_language">Word translation language</string>
+    <string name="ai_exercise_translation_language_hint">e.g. English — leave blank to disable word-by-word translation</string>
+    <string name="ai_exercise_practice_language">Practice language</string>
+    <string name="ai_exercise_practice_language_hint">e.g. German — leave blank to let the AI infer it from the task above</string>
+
+    <string name="ai_settings_title">AI Settings</string>
+    <string name="ai_settings_provider">Provider</string>
+    <string name="ai_settings_endpoint">API endpoint</string>
+    <string name="ai_settings_token">API token</string>
+    <string name="ai_settings_model">Model name</string>
+    <string name="ai_settings_input_cost">Input cost / 1M tokens</string>
+    <string name="ai_settings_output_cost">Output cost / 1M tokens</string>
+    <string name="ai_settings_profiles_title">Connection profiles</string>
+    <string name="ai_settings_profiles_empty">No profiles yet. Add one below.</string>
+    <string name="ai_settings_profile_add">Add profile</string>
+    <string name="ai_settings_profile_edit">Edit profile</string>
+    <string name="ai_settings_profile_delete">Delete profile</string>
+    <string name="ai_settings_profile_select">Use this profile</string>
+    <string name="ai_settings_profile_needs_token">This profile needs an API token on this device</string>
+    <string name="ai_settings_profile_save">Save profile</string>
+    <string name="ai_settings_profile_cancel">Cancel</string>
+    <string name="ai_settings_test_connection">Test connection</string>
+    <string name="ai_settings_connection_ok">Connection succeeded</string>
+    <string name="ai_settings_connection_failed">Connection failed: %1$s</string>
+    <string name="ai_settings_save">Save</string>
+    <string name="ai_settings_usage_title">Usage Statistics</string>
+    <string name="ai_settings_usage_prompt_tokens">Prompt tokens</string>
+    <string name="ai_settings_usage_completion_tokens">Completion tokens</string>
+    <string name="ai_settings_usage_total_tokens">Total tokens</string>
+    <string name="ai_settings_usage_total_cost">Total cost</string>
+
+    <string name="ai_chat_send">Send</string>
+    <string name="ai_chat_thinking">Thinking…</string>
+    <string name="ai_chat_no_more">Exercise complete.</string>
+    <string name="ai_chat_not_configured">LLM not configured. Set it up in AI Settings first.</string>
+    <string name="ai_chat_translate_button">Translate word by word</string>
+    <string name="ai_chat_translate_failed">Translation failed — tap to retry</string>
+
+    <string name="ai_reviewer_no_exercise_for_notetype">No AI exercise set up for this note type</string>
+    <string name="ai_reviewer_set_up">Set up</string>
+    <string name="ai_reviewer_choose_exercise_title">Choose an exercise</string>
+    <string name="action_ai_exercises">AI Exercises</string>
+    <string name="action_ask_ai">Ask AI</string>
+
+    <string name="ai_hint_button">Hint</string>
+    <string name="ai_hint_loading">Thinking of a hint…</string>
+
+    <string name="ai_more_info_button">More info</string>
+    <string name="ai_more_info_loading">Thinking…</string>
+    <string name="ai_more_info_input_hint">Ask a follow-up…</string>
+
+    <string name="action_ai_quick_prompts">Quick Prompts</string>
+    <string name="ai_quick_prompts_title">Quick Prompts</string>
+    <string name="ai_quick_prompts_empty">No note types yet.</string>
+    <string name="ai_quick_prompt_editor_save">Save</string>
+    <string name="ai_quick_prompt_hint_label">Hint</string>
+    <string name="ai_quick_prompt_hint_description">Guides the Reviewer\'s Hint button for this note type. Leave blank to use the default below.</string>
+    <string name="ai_quick_prompt_more_info_label">More info</string>
+    <string name="ai_quick_prompt_more_info_description">Guides the Reviewer\'s More info chat for this note type. Leave blank to use the default below.</string>
+
+</resources>

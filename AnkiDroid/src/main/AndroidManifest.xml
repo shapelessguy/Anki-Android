@@ -341,6 +341,37 @@
             android:exported="false"
             android:configChanges="keyboardHidden|orientation|screenSize"
             />
+        <activity
+            android:name=".llm.ui.ExercisesActivity"
+            android:label="@string/ai_exercises_title"
+            android:exported="false"
+            />
+        <activity
+            android:name=".llm.ui.ExerciseEditorActivity"
+            android:label="@string/ai_exercise_new"
+            android:exported="false"
+            />
+        <activity
+            android:name=".llm.ui.LlmSettingsActivity"
+            android:label="@string/ai_settings_title"
+            android:exported="false"
+            />
+        <activity
+            android:name=".llm.ui.AiChatActivity"
+            android:label="@string/action_ask_ai"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize"
+            />
+        <activity
+            android:name=".llm.ui.QuickPromptsActivity"
+            android:label="@string/ai_quick_prompts_title"
+            android:exported="false"
+            />
+        <activity
+            android:name=".llm.ui.QuickPromptEditorActivity"
+            android:label="@string/ai_quick_prompts_title"
+            android:exported="false"
+            />
 
         <!-- The activity that shows up when the user selects a more-info button in the OS permission settings for AnkiDroid
              The more-info button only shows up in the OS settings at or above API 31

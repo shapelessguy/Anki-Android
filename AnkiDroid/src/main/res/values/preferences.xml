@@ -70,6 +70,7 @@
     <string name="custom_button_replay_key">customButtonReplay</string>
     <string name="custom_button_card_info_key">customButtonCardInfo</string>
     <string name="custom_button_previous_card_info_key">customButtonPreviousCardInfo</string>
+    <string name="custom_button_ask_ai_key">customButtonAskAi</string>
     <string name="custom_button_select_tts_key">customButtonSelectTts</string>
     <string name="custom_button_deck_options_key">customButtonDeckOptions</string>
     <string name="custom_button_mark_card_key">customButtonMarkCard</string>

@@ -158,6 +158,8 @@ import com.ichi2.anki.introduction.CollectionPermissionScreenLauncher
 import com.ichi2.anki.introduction.hasCollectionStoragePermissions
 import com.ichi2.anki.libanki.DeckId
 import com.ichi2.anki.libanki.sched.DeckNode
+import com.ichi2.anki.llm.ui.ExercisesActivity
+import com.ichi2.anki.llm.ui.QuickPromptsActivity
 import com.ichi2.anki.mediacheck.MediaCheckFragment
 import com.ichi2.anki.observability.ChangeManager
 import com.ichi2.anki.pages.AnkiPackageImporterFragment
@@ -565,6 +567,12 @@ open class DeckPicker :
         lifecycleScope.launch { applyDeckPickerBackground() }
 
         setupPullToSync()
+        deckPickerBinding.aiExercisesButton.setOnClickListener {
+            startActivity(ExercisesActivity.intent(this))
+        }
+        deckPickerBinding.aiQuickPromptsButton.setOnClickListener {
+            startActivity(QuickPromptsActivity.intent(this))
+        }
         // Setup the FloatingActionButtons
         floatingActionMenu =
             DeckPickerFloatingActionMenu(this, binding, this).apply {

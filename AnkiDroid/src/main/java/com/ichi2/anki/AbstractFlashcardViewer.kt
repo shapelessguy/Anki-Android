@@ -2733,6 +2733,15 @@ abstract class AbstractFlashcardViewer :
         handler: Any?,
     ) {
         if (handler === this) return
+        // The background auto-sync poll (Sync.kt#autoSyncCollectionIfChanged) tags its own
+        // notification with this handler so it's recognizable here -- applying it would force
+        // the study screen to redraw (reverting to the question side, dropping any AI hint/chat
+        // panel state) for a routine tick that doesn't specifically concern the card on screen.
+        // Every other subscriber (deck list, browser, widgets) still reacts to it normally, since
+        // this is the *only* place that special-cases the handler; updateCurrentCard() re-fetches
+        // fresh state from the collection regardless, so nothing is actually lost -- the Reviewer
+        // just doesn't live-update mid-card, and picks it up naturally on the next new card.
+        if (handler === AutoSyncHandler) return
         refreshRequired = ViewerRefresh.updateState(refreshRequired, changes)
         refreshIfRequired()
     }

@@ -108,6 +108,13 @@ TODO: Add a unit test
             android:defaultValue="0"
             android:entries="@array/custom_button_labels"
             android:entryValues="@array/custom_button_values"
+            android:key="@string/custom_button_ask_ai_key"
+            android:title="@string/action_ask_ai"
+            app:useSimpleSummaryProvider="true"/>
+        <ListPreference
+            android:defaultValue="0"
+            android:entries="@array/custom_button_labels"
+            android:entryValues="@array/custom_button_values"
             android:key="@string/custom_button_select_tts_key"
             android:title="@string/select_tts"
             app:useSimpleSummaryProvider="true"/>
