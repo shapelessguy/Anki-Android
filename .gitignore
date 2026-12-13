@@ -72,3 +72,9 @@ hs_err_pid*
 
 # Claude Code related
 /.claude/worktrees/
+
+# Folder icon files
+desktop.ini
+.dir_info.ico
+.directory
+.hidden
